@@ -36,19 +36,20 @@ same view; what differs is libgl's.
 
 Not done: CD audio (id's null driver), network play (loopback only).
 
-## Video modes: 1080i, beam racing, 24-bit colour
+## Video mode
 
-Options, Video Options sets three things, each at once:
+Options, Video Options chooses the mode and Apply sets it (`vid_ps2mode`, kept in the config): `auto`
+(the default) is the system's, MXOS's `video.mode`; the others are the modes MXOS allows on
+this TV (`video.allowed`: `480i`, `480p`, `720p`, `1080i`, ...), by name. Every mode is drawn
+as the system draws (libgl's `MXGL_SYSTEM`: the shell's `video.beam`, `video.depth`,
+`video.deflicker`). In the 720 and 1080 line modes the 3D is drawn on all of the screen, the
+2D (console, status bar, menus) is laid out in 640 x 360.
 
-- Resolution: the TV's mode or 1080i (`vid_mode 0` / `1`, not kept in the config: a TV
-  without 1080i would show nothing at the next start). In 1080i the 3D is drawn on all of
-  the 1920 x 1080 screen, the 2D (console, status bar, menus) is laid out in 640 x 360.
-- Beam racing (`vid_beam`, libgl's `MXGL_BEAM`): one buffer of a field's lines, drawn in
-  strips just ahead of the beam every field. It leaves GS memory for twice the textures in
-  the TV's mode (3.6 MiB instead of 1.8, PAL 1.5), and shows at most a frame a field (60,
-  PAL 50). Without it, 1080i is 640 x 540 stretched to the screen (two buffers).
-- Colour (`vid_rgb24`, `MXGL_RGB24`): 24-bit colour, with beam racing in the TV's mode
-  (3.3 MiB for textures); 16-bit (dithered) otherwise.
+- Beam racing (libgl's `MXGL_BEAM`): one buffer of a field's lines, drawn in strips just
+  ahead of the beam every field. It leaves GS memory for twice the textures in the TV's mode
+  (3.6 MiB instead of 1.8, PAL 1.5), and shows at most a frame a field (60, PAL 50).
+- 24-bit colour (`MXGL_RGB24`) with beam racing in the TV's modes (3.3 MiB for textures);
+  16-bit (dithered) otherwise.
 
 Beam racing takes 2 MiB more of pinned memory while it is on. When the world's buffer object
 does not fit, the world is drawn from its polygons' own vertices.

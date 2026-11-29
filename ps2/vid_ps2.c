@@ -1,8 +1,8 @@
 /* vid_ps2.c: the video and input of GLQuake on maxsdk: the screen is
-   libgl's (libs/libgl): the TV's (NTSC 640 x 448, PAL 640 x 512) or
-   1080i (vid_mode 1), with or without beam racing (vid_beam 1), in 16 or
-   24-bit colour (vid_rgb24 1: beam racing in the TV's mode only); the
-   Video Options menu sets them. The input pad 0. */
+   libgl's (libs/libgl): the mode of vid_ps2mode ("auto": the system's,
+   MXOS's video.mode; or one MXOS allows on this TV, by name: "480p",
+   "1080i", ...), drawn as the system draws (beam racing, colour depth:
+   libgl's MXGL_SYSTEM); the Video Options menu sets it. The input pad 0. */
 
 #include <math.h>
 #include <mx/mx.h>
@@ -18,14 +18,10 @@ unsigned short d_8to16table[256];
 unsigned d_8to24table[256];
 unsigned char d_15to8table[65536];
 
-/* 0: the TV's mode (NTSC or PAL, the console's), 1: 1080i (not kept: a
-   TV without 1080i would show nothing at the next start) */
-cvar_t vid_mode = {"vid_mode", "0", false};
-/* beam racing (libgl's MXGL_BEAM): one buffer drawn just ahead of the beam,
-   which leaves GS memory for twice the textures; at most a frame a field */
-cvar_t vid_beam = {"vid_beam", "0", true};
-/* 24-bit colour (MXGL_RGB24), with beam racing in the TV's mode */
-cvar_t vid_rgb24 = {"vid_rgb24", "0", true};
+/* the mode: "auto" or a mode MXOS allows by name (one it does not allow,
+   on another TV, is the system's: kept, it shows a picture at the next
+   start) */
+cvar_t vid_ps2mode = {"vid_ps2mode", "auto", true};
 /* the textures' top levels left out: -1 only while GS memory overflows or
    the swap file is read (MXGL_TEX_AUTO, the default); 0, 1, 2 always */
 cvar_t gl_ps2texquality = {"gl_ps2texquality", "-1", true};
@@ -107,24 +103,19 @@ void GL_Init(void) {
 	glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
 }
 
-/* the mode of vid_mode, vid_beam, vid_rgb24 (vid_mode 0: the system's,
-   libgl's MXGL_SD; 1: 1080i where the system lets a game take it): the 2D
-   (console, status bar, menus) in the 240-576 line modes in 640 x their
-   lines, in the 720 and 1080 line modes in 640 x 360 (the size it has at
-   448 lines); the 3D in all of the screen (GL_BeginRendering) */
+/* the mode of vid_ps2mode ("auto": libgl's MXGL_SD; or one MXOS allows),
+   drawn as the system draws (MXGL_SYSTEM): the 2D (console, status bar,
+   menus) in the 240-576 line modes in 640 x their lines, in the 720 and
+   1080 line modes in 640 x 360 (the size it has at 448 lines); the 3D in
+   all of the screen (GL_BeginRendering) */
 static int vid_cur = -1;
 static void VID_ApplyMode(void) {
-	int hd = vid_mode.value == 1;
-	int flags = (vid_beam.value ? MXGL_BEAM : 0) | (vid_rgb24.value ? MXGL_RGB24 : 0);
-	int want = (hd ? MXGL_1080I : MXGL_SD) | flags;
+	int want = mxgl_mode_by_label(vid_ps2mode.string) | MXGL_SYSTEM;
 	if (want == vid_cur)
 		return;
 	vid_cur = want;
-	if (mxgl_set_mode(want) < 0) {
+	if (mxgl_set_mode(want) < 0)
 		Con_Printf("Beam racing: not enough memory\n");
-		Cvar_SetValue("vid_beam", 0);
-		vid_cur &= ~MXGL_BEAM;
-	}
 	int w, h;
 	mxgl_screen(&w, &h);
 	vid.conwidth = vid.width = 640;
@@ -132,7 +123,7 @@ static void VID_ApplyMode(void) {
 	vid.aspect = ((float)vid.height / (float)vid.width) * (320.0f / 240.0f);
 	vid.recalc_refdef = 1;
 	Con_CheckResize();
-	flags = mxgl_mode_flags();
+	int flags = mxgl_mode_flags();
 	Con_SafePrintf("Video mode %dx%d (%s)%s%s.\n", w, h,
 	               mxgl_mode_name(),
 	               flags & MXGL_BEAM ? ", beam racing" : "", flags & MXGL_RGB24 ? ", 24-bit colour" : "");
@@ -161,51 +152,78 @@ void GL_BeginRendering(int *x, int *y, int *width, int *height) {
 	mxgl_screen(width, height);
 }
 
-/* the Video Options menu: resolution, beam racing, colour; X or left /
-   right changes the line's setting, which is set at once */
-static int vid_cursor;
-#define VID_LINES 3
+/* the Video Options menu: the mode, auto or one MXOS allows (libgl's
+   mxgl_modes), chosen by X or left / right on its line and set by Apply,
+   as a PC game's video menu. Beam racing and the colour are the system's
+   (the shell's video settings) */
+static int vid_cursor, vid_open;
+static char vid_pick[16]; /* the mode chosen on the menu, not set yet */
+#define VID_LINES 2
+
+/* a mode's name for the menu: "auto (1080i)" with the system's */
+static const char *VID_ModeText(const char *name) {
+	int list[1];
+	if (mxgl_mode_by_label(name) != MXGL_SD)
+		return mxgl_mode_label(mxgl_mode_by_label(name));
+	return va("auto (%s)", mxgl_modes(list, 1) ? mxgl_mode_label(list[0]) : "TV");
+}
+
 static void VID_MenuDraw(void) {
+	if (!vid_open) {
+		vid_open = 1, vid_cursor = 0;
+		Q_strncpy(vid_pick, vid_ps2mode.string, sizeof vid_pick - 1);
+		vid_pick[sizeof vid_pick - 1] = 0;
+	}
 	qpic_t *p = Draw_CachePic("gfx/vidmodes.lmp");
 	M_DrawPic((320 - p->width) / 2, 4, p);
-	int flags = mxgl_mode_flags();
-	M_Print(16, 64, "        Resolution");
-	M_Print(168, 64, vid_mode.value == 1 ? "1080i (1920x1080)" : "TV (NTSC/PAL)");
-	M_Print(16, 72, "       Beam racing");
-	M_Print(168, 72, flags & MXGL_BEAM ? "on" : "off");
-	M_Print(16, 80, "            Colour");
-	M_Print(168, 80, flags & MXGL_RGB24 ? "24-bit" : vid_rgb24.value ? "16 (24: TV+beam)" : "16-bit");
+	int flags = mxgl_mode_flags(), w, h;
+	mxgl_screen(&w, &h);
+	M_Print(16, 64, "        Video mode");
+	M_Print(168, 64, VID_ModeText(vid_pick));
+	M_Print(16, 72, "             Apply");
 	M_DrawCharacter(152, 64 + 8 * vid_cursor, 12 + ((int)(realtime * 4) & 1));
-	M_Print(16, 104, "Beam racing: more room for textures,");
-	M_Print(16, 112, "at most 60 (PAL 50) frames a second");
-	M_Print(16, 128, "1080i needs a TV that takes it");
-	M_Print(16, 136, "(component cable)");
+	M_Print(16, 96, va("Now: %s, %dx%d", mxgl_mode_name(), w, h));
+	M_Print(16, 104, va("%s%s", flags & MXGL_BEAM ? "beam racing, " : "", flags & MXGL_RGB24 ? "24-bit" : "16-bit"));
+	M_Print(16, 128, "auto: the system's video settings;");
+	M_Print(16, 136, "the others: the modes this TV takes");
+	M_Print(16, 144, "(the system's settings)");
+}
+
+/* the next (dir 1) or the one before (-1) of auto and the modes MXOS allows */
+static void VID_MenuStep(int dir) {
+	int list[16], n = mxgl_modes(list, 16), at = 0;
+	int cur = mxgl_mode_by_label(vid_pick);
+	for (int i = 0; i < n; i++)
+		if (cur != MXGL_SD && list[i] == cur)
+			at = i + 1;
+	at = (at + dir + n + 1) % (n + 1);
+	Q_strncpy(vid_pick, at ? (char *)mxgl_mode_label(list[at - 1]) : "auto", sizeof vid_pick - 1);
 }
 static void VID_MenuKey(int key) {
 	switch (key) {
 	case K_ESCAPE:
 		S_LocalSound("misc/menu1.wav");
+		vid_open = 0; /* what was chosen and not applied is dropped */
 		M_Menu_Options_f();
 		break;
 	case K_UPARROW:
-		S_LocalSound("misc/menu1.wav");
-		vid_cursor = (vid_cursor + VID_LINES - 1) % VID_LINES;
-		break;
 	case K_DOWNARROW:
 		S_LocalSound("misc/menu1.wav");
 		vid_cursor = (vid_cursor + 1) % VID_LINES;
 		break;
 	case K_LEFTARROW:
 	case K_RIGHTARROW:
+		if (vid_cursor != 0)
+			break;
+		/* fall through */
 	case K_ENTER:
 		S_LocalSound("misc/menu2.wav");
 		if (vid_cursor == 0)
-			Cvar_SetValue("vid_mode", vid_mode.value != 1);
-		else if (vid_cursor == 1)
-			Cvar_SetValue("vid_beam", !vid_beam.value);
-		else
-			Cvar_SetValue("vid_rgb24", !vid_rgb24.value);
-		VID_ApplyMode();
+			VID_MenuStep(key == K_LEFTARROW ? -1 : 1);
+		else {
+			Cvar_Set("vid_ps2mode", vid_pick);
+			VID_ApplyMode();
+		}
 		break;
 	}
 }
@@ -232,9 +250,7 @@ static void Check_Gamma(unsigned char *pal) {
 }
 
 void VID_Init(unsigned char *palette) {
-	Cvar_RegisterVariable(&vid_mode);
-	Cvar_RegisterVariable(&vid_beam);
-	Cvar_RegisterVariable(&vid_rgb24);
+	Cvar_RegisterVariable(&vid_ps2mode);
 	Cvar_RegisterVariable(&gl_ps2texquality);
 	Cvar_RegisterVariable(&gl_ps2texlimits);
 	Cvar_RegisterVariable(&gl_ztrick);
