@@ -16,7 +16,11 @@ the test end marker; `ARGS` is added to the command line. Without `ARGS` the dem
 `FIXEDFPS=50` makes the game's time 1/50 s a frame instead of the clock's, so the picture
 at frame n does not depend on the speed (lightstyles, sky, water, animations).
 `ARGS="+timedemo demo1"` ends the program when the timedemo is done, its result the last
-console line (`PROF=1`: with a profile of the timedemo).
+console line (`PROF=1`: with a profile of the timedemo), then a `ps2: timedemo` line (time
+and TLB refills a frame, swap) and with beam racing a `ps2: beam` line (passes late or
+overtaken by the beam, frames shown at a strip, a field's passes); `VMHIST=1` writes each
+32 KiB page's TLB refills of the timedemo to `host:quake1.hist`
+(`libs/maxsdk/tools/vmhist.py <map> <hist>` names them by object).
 
 The PC build (`pc/`) is the reference for libgl: the same `WinQuake/` sources (id's GL
 paths, not the `__PS2__` ones), vid_ps2.c's GL state and command line, 640 x 512, drawn
@@ -47,7 +51,9 @@ as the system draws (libgl's `MXGL_SYSTEM`: the shell's `video.beam`, `video.dep
 
 - Beam racing (libgl's `MXGL_BEAM`): one buffer of a field's lines, drawn in strips just
   ahead of the beam every field. It leaves GS memory for twice the textures in the TV's mode
-  (3.6 MiB instead of 1.8, PAL 1.5), and shows at most a frame a field (60, PAL 50).
+  (3.6 MiB instead of 1.8, PAL 1.5). A frame is shown from the next strip on (libgl's
+  `mxgl_beam_tune`), so the game is not held to a frame a field: `timedemo demo1` in
+  1080i 77.9 fps (SCPH-90006, 2026-11-29; 59.0 with a frame a field).
 - 24-bit colour (`MXGL_RGB24`) with beam racing in the TV's modes (3.3 MiB for textures);
   16-bit (dithered) otherwise.
 

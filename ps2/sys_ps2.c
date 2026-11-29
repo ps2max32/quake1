@@ -3,6 +3,8 @@
    network are id's null drivers (snd_null.c, cd_null.c, net_none.c). */
 
 #include <mx/mx.h>
+#include <mx/frame.h>
+#include <mx/hires.h>
 #include <mx/prof.h>
 #include <mx/sif.h>
 #include <mx/vm.h>
@@ -140,6 +142,83 @@ void Sys_Sleep(void) {}
 void Sys_HighFPPrecision(void) {}
 void Sys_LowFPPrecision(void) {}
 
+
+/* ---- the timedemo's memory counters ------------------------------------------- */
+
+/* At a timedemo's end: its TLB refills (all, of code) and swap ins a frame;
+   VMHIST=1 (PS2_VMHIST): also each 32 KiB page's refills in host:quake1.hist
+   ("<address> <count>" a line, maxsdk's tools/vmhist.py names them by the map) */
+static struct mx_vm_stats td_vm;
+static struct mx_hires_stats td_hs;
+static struct mx_frame_stats td_fs;
+static u32 td_ms; /* the clock's ms: the cycle counter's 32 bits last 14.6 s */
+
+static void ps2_timedemo_begin(void) {
+	mx_vm_stats(&td_vm);
+	td_hs = mx_hires_stats, td_fs = mx_frame_stats;
+	if (PS2_VMHIST)
+		mx_vm_refill_hist(NULL, 0);
+	td_ms = (u32)(Sys_FloatTime() * 1000.0);
+}
+
+static void ps2_timedemo_end(int frames, const char *hist) {
+	u32 ms = (u32)(Sys_FloatTime() * 1000.0) - td_ms;
+	struct mx_vm_stats s;
+	mx_vm_stats(&s);
+	if (frames < 1)
+		frames = 1;
+	u32 r = s.refills - td_vm.refills, ri = s.refills_i - td_vm.refills_i;
+	mx_printf("ps2: timedemo %d frames, %u us a frame; TLB refills %u a frame (%u of code), "
+	          "about %u%% of the time; swap ins %u, outs %u, file ins %u\n",
+	          frames, ms * 1000 / (u32)frames, r / (u32)frames, ri / (u32)frames,
+	          ms ? (u32)((unsigned long long)r * MX_VM_REFILL_CYCLES / 2949 / ms) : 0,
+	          s.swap_ins - td_vm.swap_ins, s.swap_outs - td_vm.swap_outs, s.file_ins - td_vm.file_ins);
+	/* beam racing's passes (mxgl_beam_tune): late (left out), overtaken by
+	   the beam (shown half drawn), records shown (at a strip's pass); the
+	   EE's waits for a record (the back buffer) and for ring space */
+	const struct mx_hires_stats *h = &mx_hires_stats;
+	if (h->fields != td_hs.fields)
+		mx_printf("ps2: beam %u fields, %u passes: %u late, %u overtaken; %u records shown (%u at a strip); "
+		          "waits for a record %u ms, for the ring %u ms\n",
+		          h->fields - td_hs.fields, h->passes - td_hs.passes, h->late - td_hs.late, h->over - td_hs.over,
+		          h->shown - td_hs.shown, h->shown_mid - td_hs.shown_mid,
+		          (mx_frame_stats.wait_buffer - td_fs.wait_buffer) / (MX_EE_HZ / 1000),
+		          (mx_frame_stats.wait_ring - td_fs.wait_ring) / (MX_EE_HZ / 1000));
+	if (h->fields != td_hs.fields) {
+		/* the passes of a field together, from each strip's mean (the
+		   VU1 and GS side of a frame: a field is 16.7 ms) */
+		u32 field_us = 0, longest = 0;
+		for (u32 k = 0; k < mx_hires_passes(); k++) {
+			u32 n = h->pass_n[k] - td_hs.pass_n[k];
+			field_us += n ? (h->pass_sum_us[k] - td_hs.pass_sum_us[k]) / n : 0;
+			longest = h->pass_us[k] > longest ? h->pass_us[k] : longest;
+		}
+		mx_printf("ps2: beam %u strips, a field's passes %u us on average, the longest pass %u us\n",
+		          mx_hires_passes(), field_us, longest);
+	}
+	if (!PS2_VMHIST)
+		return;
+	static struct mx_vm_hot hot[256];
+	static char text[256 * 24];
+	FILE *f = fopen(hist, "w");
+	u32 pages = 0;
+	for (;;) {
+		int k = mx_vm_refill_hist(hot, 256), len = 0;
+		if (k <= 0)
+			break;
+		for (int i = 0; i < k; i++)
+			len += sprintf(text + len, "%08x %u\n", (unsigned)hot[i].va, (unsigned)hot[i].count);
+		pages += (u32)k;
+		if (f)
+			fwrite(text, 1, (size_t)len, f);
+		if (k < 256)
+			break;
+	}
+	if (f)
+		fclose(f);
+	mx_printf("ps2: %u pages had TLB refills (%s: each page's)\n", pages, hist);
+}
+
 /* ---- main --------------------------------------------------------------------- */
 
 
@@ -193,9 +272,11 @@ int main(int argc, char **argv) {
 		   done: its result is the console's last line (PROF=1: and its
 		   profile) */
 		{
-			static int in_timedemo;
+			static int in_timedemo, td_first;
 			if (cls.timedemo && !in_timedemo) {
 				in_timedemo = 1;
+				td_first = host_framecount;
+				ps2_timedemo_begin();
 #if PS2_PROF
 				mx_prof_start(2000); /* PROF=1: the profile of the timedemo */
 #endif
@@ -204,6 +285,7 @@ int main(int argc, char **argv) {
 				mx_prof_stop();
 				mx_prof_report(4000);
 #endif
+				ps2_timedemo_end(host_framecount - td_first, "quake1.hist");
 				mx_exit(0);
 			}
 		}
