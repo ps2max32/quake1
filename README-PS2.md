@@ -11,7 +11,8 @@ make run                               copies the retail ID1/PAK0, PAK1 (Q1DATA)
                                        build/pcsx2-test/id1 and runs it in PCSX2
 make -C pc [FRAMES=n] [ARGS=...] run   the same engine on the PC's OpenGL (below)
 make pak                               build/pcsx2-test/id1/ps2snd.bin: the sounds as SPU
-                                       ADPCM (tools/ps2conv, C, on the PC)
+                                       ADPCM, ps2tex.bin: the images as paletted
+                                       textures (tools/ps2conv, C, on the PC)
 make convert                           CONVERT.ELF: the same converter on the PS2 (the
                                        game.ini's setup=: the user's data made there
                                        before the first start, with a progress screen
@@ -37,6 +38,7 @@ same view; what differs is libgl's.
 
 | Part | How |
 |---|---|
+| Textures | `ps2tex.bin` (`tools/ps2conv/tex.c`, `make pak` or CONVERT.ELF, as Quake 2's): every image of the paks the game gives `GL_LoadTexture` (the maps' walls but the sky, the models' skins after `Mod_LoadAllSkins`' flood fill, the sprites' frames, the pictures of `gfx.wad` and `gfx/`, the charset), made as `GL_Upload8` and `GL_Upload32` make it (the sides made powers of two by `GL_ResampleTexture`, at most 256, the levels by `GL_MipMap`), as T8: the opaque ones as the game's palette's indices (exact), those with transparent texels with a palette of their own (exact; libgl made them CT16, the charset about a fifth too bright). The game maps it and finds a texture there by a hash of what `GL_LoadTexture` is given (`WinQuake/gl_draw.c`'s `PS2_LoadTex`, libgl's `mxgl_TexImageMapped`): nothing is scaled or mipmapped as a map loads, and a texture's upper levels are read from the file, given up without a write when memory is short. A picture whose sides are not powers of two is not scaled, with the file or without it, but drawn from the top left of a larger texture (`conback` 320 x 200 as it is, where the game made it 256 x 256; `glpic_t`'s `sh`, `th`). `timedemo demo1` in 1080i: 80.2 fps (80.3 without it), its first frames 0.65 s sooner |
 | Renderer | GLQuake's on `libs/libgl` (OpenGL 1.1 subset on the GS); its lightmaps are `GL_LUMINANCE` with blend `ZERO, ONE_MINUS_SRC_COLOR`, which libgl draws as `Cd * As`; `gl_keeptjunctions 1` (id's 0 drops the points on the polygons' edges: the T-junctions left showed as red dots and stripes, the clear colour, along the edges) |
 | Video | `ps2/vid_ps2.c`: the TV's mode, NTSC 640 x 448 or PAL 640 x 512 (the console's), or 1080i, with or without beam racing, 16 or 24-bit colour (below); `gl_max_size 256`, trilinear, the textures' top levels left out only while GS memory overflows or the swap file is read (`gl_ps2texquality -1`, libgl's `MXGL_TEX_AUTO`; 0, 1, 2: that many levels always; `gl_ps2texlimits 120,80,30`); dynamic lights in the lightmaps (`gl_flashblend 0`); the status bar every frame |
 | Files | stdio on the IOP file server (`host:`), `ps2/ps2_file.c`; `-basedir host:` |

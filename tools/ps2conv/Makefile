@@ -2,8 +2,8 @@
 # maxsdk: the game's `make convert`). OUT is where it goes.
 HERE := $(dir $(lastword $(MAKEFILE_LIST)))
 OUT  ?= $(HERE)../../../../build/apps/quake1/ps2conv
-SRCS := main io pak snd
+SRCS := main io pak snd tex
 CFLAGS ?= -O2 -g -Wall -Wextra -Wno-unused-parameter
-$(OUT)/ps2conv: $(SRCS:%=$(HERE)%.c) $(HERE)conv.h
+$(OUT)/ps2conv: $(SRCS:%=$(HERE)%.c) $(HERE)conv.h $(HERE)quant.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ $(SRCS:%=$(HERE)%.c)

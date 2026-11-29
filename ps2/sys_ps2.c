@@ -7,6 +7,7 @@
 #include <mx/hires.h>
 #include <mx/prof.h>
 #include <mx/sif.h>
+#include <mx/vcache.h>
 #include <mx/vm.h>
 #include <mxgl.h>
 
@@ -151,11 +152,13 @@ void Sys_LowFPPrecision(void) {}
 static struct mx_vm_stats td_vm;
 static struct mx_hires_stats td_hs;
 static struct mx_frame_stats td_fs;
+static struct mx_vcache_stats td_vc;
 static u32 td_ms; /* the clock's ms: the cycle counter's 32 bits last 14.6 s */
 
 static void ps2_timedemo_begin(void) {
 	mx_vm_stats(&td_vm);
 	td_hs = mx_hires_stats, td_fs = mx_frame_stats;
+	mx_vcache_stats(&td_vc);
 	if (PS2_VMHIST)
 		mx_vm_refill_hist(NULL, 0);
 	td_ms = (u32)(Sys_FloatTime() * 1000.0);
@@ -177,6 +180,19 @@ static void ps2_timedemo_end(int frames, const char *hist) {
 	/* the pool's frames: free, pinned memory (libgl's, the heaps) */
 	mx_printf("ps2: memory: %u frames, %u free, %u as pinned memory; %u VM pages pinned\n",
 	          s.frames, s.free_frames, s.pinned_frames, s.pinned);
+	/* the textures: from ps2tex.bin (gl_draw.c) or made here, all along; the
+	   texture cache (GS memory): misses (an upload), entries evicted for
+	   room, textures placed from their tail as their head was not in memory
+	   (drawn coarser until the pager has it) and placed whole again since */
+	{
+		extern int ps2_tex_found, ps2_tex_made;
+		struct mx_vcache_stats v;
+		mx_vcache_stats(&v);
+		mx_printf("ps2: textures: %d from ps2tex.bin, %d made; %u lookups, %u misses, %u evicted; %u drawn from "
+		          "the tail (head not in memory), %u whole again\n",
+		          ps2_tex_found, ps2_tex_made, v.hits + v.misses - td_vc.hits - td_vc.misses, v.misses - td_vc.misses,
+		          v.evicted - td_vc.evicted, v.proxies - td_vc.proxies, v.upgrades - td_vc.upgrades);
+	}
 	/* beam racing's passes (mxgl_beam_tune): late (left out), overtaken by
 	   the beam (shown half drawn), records shown (at a strip's pass); the
 	   EE's waits for a record (the back buffer) and for ring space */
@@ -225,6 +241,10 @@ static void ps2_timedemo_end(int frames, const char *hist) {
 
 /* ---- main --------------------------------------------------------------------- */
 
+
+/* a timedemo running, from host_framecount td_first */
+static int in_timedemo, td_first;
+#define in_timedemo_frames() (in_timedemo ? host_framecount - td_first : 0)
 
 int main(int argc, char **argv) {
 	static quakeparms_t parms;
@@ -276,7 +296,6 @@ int main(int argc, char **argv) {
 		   done: its result is the console's last line (PROF=1: and its
 		   profile) */
 		{
-			static int in_timedemo, td_first;
 			if (cls.timedemo && !in_timedemo) {
 				in_timedemo = 1;
 				td_first = host_framecount;
@@ -292,6 +311,13 @@ int main(int argc, char **argv) {
 				ps2_timedemo_end(host_framecount - td_first, "quake1.hist");
 				mx_exit(0);
 			}
+		}
+		/* SHOT=n: the timedemo's frame n, then the end (a timedemo plays a
+		   frame of the demo a frame: the same picture in every run) */
+		if (PS2_SHOT && in_timedemo_frames() >= PS2_SHOT) {
+			int r = mxgl_screenshot("quake1.tga");
+			mx_printf("ps2: the timedemo's frame %d, picture quake1.tga: %d\n", in_timedemo_frames(), r);
+			mx_exit(0);
 		}
 		if (host_framecount == last)
 			continue;

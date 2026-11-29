@@ -181,6 +181,10 @@ byte		menuplyr_pixels[4096];
 int		pic_texels;
 int		pic_count;
 
+// the part of the texture GL_LoadTexture made last that is the image (a
+// picture at the top left of a larger texture on the PS2), for its glpic_t
+float	gl_pic_sh = 1, gl_pic_th = 1;
+
 qpic_t *Draw_PicFromWad (char *name)
 {
 	qpic_t	*p;
@@ -216,9 +220,9 @@ qpic_t *Draw_PicFromWad (char *name)
 	{
 		gl->texnum = GL_LoadPicTexture (p);
 		gl->sl = 0;
-		gl->sh = 1;
+		gl->sh = gl_pic_sh;
 		gl->tl = 0;
-		gl->th = 1;
+		gl->th = gl_pic_th;
 	}
 	return p;
 }
@@ -265,9 +269,9 @@ qpic_t	*Draw_CachePic (char *path)
 	gl = (glpic_t *)pic->pic.data;
 	gl->texnum = GL_LoadPicTexture (dat);
 	gl->sl = 0;
-	gl->sh = 1;
+	gl->sh = gl_pic_sh;
 	gl->tl = 0;
-	gl->th = 1;
+	gl->th = gl_pic_th;
 
 	return &pic->pic;
 }
@@ -460,9 +464,9 @@ void Draw_Init (void)
 	gl = (glpic_t *)conback->data;
 	gl->texnum = GL_LoadTexture ("conback", conback->width, conback->height, ncdata, false, false);
 	gl->sl = 0;
-	gl->sh = 1;
+	gl->sh = gl_pic_sh;
 	gl->tl = 0;
-	gl->th = 1;
+	gl->th = gl_pic_th;
 	conback->width = vid.width;
 	conback->height = vid.height;
 
@@ -1042,6 +1046,33 @@ static	unsigned	scaled[1024*512];	// [512*256];
 #else
 texels += scaled_width * scaled_height;
 
+#ifdef __PS2__
+	// a picture whose sides are not powers of two: as it is, at the top left
+	// of a texture of the next ones, its last column and row repeated into
+	// the rest (bilinear filtering at its edges reads its own texels), and
+	// that part of it drawn (gl_pic_sh, gl_pic_th); not scaled (320 x 200
+	// into 256 x 256)
+	if (!mipmap)
+	{
+		int		pw, ph, x, y;
+
+		for (pw = 1 ; pw < width ; pw<<=1)
+			;
+		for (ph = 1 ; ph < height ; ph<<=1)
+			;
+		if ((pw != width || ph != height) && pw <= 1024 && ph <= 512)
+		{
+			for (y = 0 ; y < ph ; y++)
+				for (x = 0 ; x < pw ; x++)
+					scaled[y*pw + x] = data[(y < height ? y : height-1)*width + (x < width ? x : width-1)];
+			glTexImage2D (GL_TEXTURE_2D, 0, samples, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, scaled);
+			gl_pic_sh = (float)width / pw;
+			gl_pic_th = (float)height / ph;
+			goto done;
+		}
+	}
+#endif
+
 	if (scaled_width == width && scaled_height == height)
 	{
 		if (!mipmap)
@@ -1133,6 +1164,33 @@ void GL_Upload8_EXT (byte *data, int width, int height,  qboolean mipmap, qboole
 	samples = 1; // alpha ? gl_alpha_format : gl_solid_format;
 
 	texels += scaled_width * scaled_height;
+
+#ifdef __PS2__
+	// a picture whose sides are not powers of two: as it is, at the top left
+	// of a texture of the next ones, its last column and row repeated into
+	// the rest (bilinear filtering at its edges reads its own texels), and
+	// that part of it drawn (gl_pic_sh, gl_pic_th); not scaled (320 x 200
+	// into 256 x 256)
+	if (!mipmap)
+	{
+		int		pw, ph, x, y;
+
+		for (pw = 1 ; pw < width ; pw<<=1)
+			;
+		for (ph = 1 ; ph < height ; ph<<=1)
+			;
+		if ((pw != width || ph != height) && pw <= 1024 && ph <= 512)
+		{
+			for (y = 0 ; y < ph ; y++)
+				for (x = 0 ; x < pw ; x++)
+					scaled[y*pw + x] = data[(y < height ? y : height-1)*width + (x < width ? x : width-1)];
+			glTexImage2D (GL_TEXTURE_2D, 0, samples, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, scaled);
+			gl_pic_sh = (float)width / pw;
+			gl_pic_th = (float)height / ph;
+			goto done;
+		}
+	}
+#endif
 
 	if (scaled_width == width && scaled_height == height)
 	{
@@ -1229,6 +1287,182 @@ static	unsigned	trans[640*480];		// FIXME, temporary
 	GL_Upload32 (trans, width, height, mipmap, alpha);
 }
 
+#ifdef __PS2__
+/*
+================
+ps2tex.bin: the textures made for the PS2 before (tools/ps2conv/tex.c): T8
+textures as GS memory takes them, made as GL_LoadTexture, GL_Upload8 and
+GL_Upload32 make them (the sides made powers of two, the levels; a picture
+at the top left of a larger texture), mapped (mx_vm_map_file): nothing is
+scaled or mipmapped when a map loads, and libgl reads a texture's upper
+levels from the file (mxgl_TexImageMapped: pageable, never written). Found
+by what the game gives GL_LoadTexture (a hash of its size, mipmap, alpha
+and indices: the game names its pictures ""). ps2/<game>/ps2tex.bin next to
+the game (CONVERT.ELF, the game's setup on the PS2), else
+<basedir>/<game>/ps2tex.bin beside the paks (make pak); a mod's (-game,
+com_gamedir's) before id1's. A texture it has not is made as before.
+================
+*/
+#include <mx/vm.h>
+#include <mxgl.h>
+
+#define PTEX_ALPHA	1
+#define PTEX_SHARED	2
+#define PTEX_PADDED	16
+
+typedef struct
+{
+	char			name[64];		// where it is from, for a log
+	unsigned		off_clut;		// 0: the shared palette
+	unsigned		off_level[7];
+	unsigned short	w, h, pic_w, pic_h;
+	byte			levels, flags, type, pad;
+	unsigned short	colours, pad2;
+	unsigned		key_lo, key_hi;
+	unsigned		pad3[2];
+} ptex_entry_t;
+
+typedef struct
+{
+	const byte			*base;
+	unsigned			size, count;
+	const ptex_entry_t	*index;
+} ptex_file_t;
+
+static ptex_file_t	ptex[2];	// the mod's, id1's
+static int			ptex_opened;
+int					ps2_tex_found, ps2_tex_made;	// from the file, made here
+
+static void PS2_TexMap (ptex_file_t *p, const char *basedir, const char *game)
+{
+	char		path[MAX_OSPATH];
+	int			k;
+	unsigned	size;
+	const unsigned	*h;
+
+	if (basedir[0] == '.' && basedir[1] == '/')
+		basedir += 2;
+	else if (basedir[0] == '.' && !basedir[1])
+		basedir = "";
+	for (k = 0 ; k < 2 && !p->base ; k++)
+	{
+		if (k == 0)
+			snprintf (path, sizeof(path), "ps2/%s/ps2tex.bin", game);
+		else
+			snprintf (path, sizeof(path), "%s%s%s/ps2tex.bin", basedir, basedir[0] ? "/" : "", game);
+		size = 0;
+		h = mx_vm_map_file (path, &size);
+		if (!h)
+			continue;
+		if (sizeof(ptex_entry_t) != 128 || size < 32 || h[0] != 0x58455450 /* "PTEX" */ || h[1] != 1
+			|| h[4] > size || h[3] > size || h[2] > (size - h[3]) / sizeof(ptex_entry_t))
+		{
+			Con_Printf ("%s: not a texture file of this version (make it again)\n", path);
+			mx_vm_unmap_file (h);
+			continue;
+		}
+		p->base = (const byte *)h, p->size = size, p->count = h[2];
+		p->index = (const ptex_entry_t *)(p->base + h[3]);
+		Con_Printf ("%u textures made for the PS2 in %s\n", p->count, path);
+	}
+}
+
+static void PS2_TexOpen (void)
+{
+	char	basedir[MAX_OSPATH];
+	char	*slash, *game;
+
+	ptex_opened = 1;
+	snprintf (basedir, sizeof(basedir), "%s", com_gamedir);
+	slash = strrchr (basedir, '/');
+	game = slash ? slash + 1 : basedir;
+	if (slash)
+		*slash = 0;
+	else
+		strcpy (basedir, ".");
+	if (Q_strcasecmp (game, GAMENAME))
+		PS2_TexMap (&ptex[0], basedir, game);
+	PS2_TexMap (&ptex[1], basedir, GAMENAME);
+}
+
+// as tools/ps2conv/tex.c's tex_key: FNV-1a (64 bits)
+static unsigned long long PS2_TexKey (int w, int h, int mipmap, int alpha, const byte *d)
+{
+	unsigned long long	k = 0xcbf29ce484222325ull;
+	byte				head[6];
+	int					i, n;
+
+	head[0] = w, head[1] = w >> 8, head[2] = h, head[3] = h >> 8, head[4] = !!mipmap, head[5] = !!alpha;
+	for (i = 0 ; i < 6 ; i++)
+		k = (k ^ head[i]) * 0x100000001b3ull;
+	for (i = 0, n = w * h ; i < n ; i++)
+		k = (k ^ d[i]) * 0x100000001b3ull;
+	return k;
+}
+
+// the texture bound made from the file's; false when it has not this one
+static qboolean PS2_LoadTex (char *identifier, int width, int height, byte *data, qboolean mipmap, qboolean alpha)
+{
+	unsigned long long	key, k;
+	const ptex_entry_t	*e = NULL;
+	const ptex_file_t	*f = NULL;
+	const void			*level[7];
+	unsigned			lo, hi, mid;
+	int					i, j;
+
+	if (!ptex_opened)
+		PS2_TexOpen ();
+	if (!ptex[0].base && !ptex[1].base)
+		return false;
+	key = PS2_TexKey (width, height, mipmap, alpha, data);
+	for (j = 0 ; j < 2 && !e ; j++)
+	{
+		lo = 0, hi = ptex[j].count;
+		while (lo < hi)
+		{
+			mid = (lo + hi) / 2;
+			k = ptex[j].index[mid].key_lo | (unsigned long long)ptex[j].index[mid].key_hi << 32;
+			if (k == key)
+			{
+				e = &ptex[j].index[mid], f = &ptex[j];
+				break;
+			}
+			if (k < key)
+				lo = mid + 1;
+			else
+				hi = mid;
+		}
+	}
+	if (!e || e->pic_w != width || e->pic_h != height || !e->levels || e->levels > 7
+		|| (e->off_clut && e->off_clut > f->size - 1024))
+	{
+		ps2_tex_made++;
+		return false;
+	}
+	for (i = 0 ; i < e->levels ; i++)
+	{
+		if (!e->off_level[i] || e->off_level[i] >= f->size)
+		{
+			ps2_tex_made++;
+			return false;
+		}
+		level[i] = f->base + e->off_level[i];
+	}
+	mxgl_TexImageMapped (e->w, e->h, e->levels, level,
+		e->off_clut ? (const unsigned char (*)[4])(f->base + e->off_clut) : NULL, e->flags & PTEX_ALPHA);
+	// GL_Upload32's
+	glTexParameterf (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mipmap ? gl_filter_min : gl_filter_max);
+	glTexParameterf (GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, gl_filter_max);
+	if (e->flags & PTEX_PADDED)
+	{
+		gl_pic_sh = (float)e->pic_w / e->w;
+		gl_pic_th = (float)e->pic_h / e->h;
+	}
+	ps2_tex_found++;
+	return true;
+}
+#endif
+
 /*
 ================
 GL_LoadTexture
@@ -1240,6 +1474,7 @@ int GL_LoadTexture (char *identifier, int width, int height, byte *data, qboolea
 	int			i, p, s;
 	gltexture_t	*glt;
 
+	gl_pic_sh = gl_pic_th = 1;
 	// see if the texture is allready present
 	if (identifier[0])
 	{
@@ -1266,6 +1501,9 @@ int GL_LoadTexture (char *identifier, int width, int height, byte *data, qboolea
 
 	GL_Bind(texture_extension_number );
 
+#ifdef __PS2__
+	if (!PS2_LoadTex (identifier, width, height, data, mipmap, alpha))
+#endif
 	GL_Upload8 (data, width, height, mipmap, alpha);
 
 	texture_extension_number++;

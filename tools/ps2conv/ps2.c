@@ -1,11 +1,11 @@
 /* CONVERT.ELF: the game's data made for the PS2 on the PS2 itself, the
    game's setup= (MXSHELL starts it before the game, each time; mx-os.md,
    "Packaging"). Its screen is the store's install screen, as Quake III's
-   CONVERT.ELF (tools/ps2conv/ps2.c there, of which this is the part for
-   one step): the game's cover as a slab, the light filling it, the step
-   and a bar on the floor; Square stops it. The same file in Quake's and
-   Quake 2's tools/ps2conv: CV_BASE (the game's directory: id1, baseq2)
-   comes from the Makefile.
+   CONVERT.ELF (tools/ps2conv/ps2.c there): the game's cover as a slab, the
+   light filling it, the steps and a bar on the floor; Square stops it. The
+   same file in Quake's and Quake 2's tools/ps2conv: CV_BASE (the game's
+   directory: id1, baseq2) and CV_TEX (the textures' step: the game has
+   tex.c) come from the Makefile.
 
      CONVERT.ELF <data dir>
 
@@ -14,6 +14,8 @@
 
      ps2/<dir>/ps2snd.bin       the sounds as SPU ADPCM (snd.c), which the
                                 game maps
+     ps2/<dir>/ps2tex.bin       with CV_TEX: the images as paletted textures
+                                (tex.c), which the game maps
      ps2/<dir>/stamp            what it was made of: this converter's version
                                 (a hash of its sources that decide what it
                                 makes: any change to them makes it again) and
@@ -77,6 +79,19 @@ static void unit_use(int i) {
   mx_snprintf(outdir, sizeof outdir, "ps2/%s", game);
 }
 
+/* the steps: what each makes, and its share of the time (measured on the PS2) */
+static const struct step {
+  const char *name, *file;
+  int (*make)(const char *out, const char *gamedir);
+  float share;
+} steps[] = {
+    {"Sounds", "ps2snd.bin", cv_snd, 0.3f},
+#ifdef CV_TEX
+    {"Textures", "ps2tex.bin", cv_tex, 0.7f},
+#endif
+};
+#define NSTEPS ((int)(sizeof steps / sizeof steps[0]))
+
 /* ---- the stamp ---- */
 static u32 stamp_weight;
 static void stamp_make(void) {
@@ -101,15 +116,17 @@ static int stamp_same(void) {
   if (strcmp(buf, stamp_now))
     return 0;
   /* and what it made is there */
-  mx_snprintf(p, sizeof p, "%s/ps2snd.bin", outdir);
-  if (!(f = cv_open(p, 0)))
-    return 0;
-  cv_close(f);
+  for (int i = 0; i < NSTEPS; i++) {
+    mx_snprintf(p, sizeof p, "%s/%s", outdir, steps[i].file);
+    if (!(f = cv_open(p, 0)))
+      return 0;
+    cv_close(f);
+  }
   return 1;
 }
 
 /* ---- the work, on a thread of its own ---- */
-static volatile int finished, failed, working;
+static volatile int finished, failed, working, step = -1;
 static volatile u32 p_done, p_total;
 static char fail_msg[200];
 /* tests: shot=<frames>, the screen to host:convert.tga after that many
@@ -167,7 +184,7 @@ static void dev_note(char *b, u32 room) {
     mx_snprintf(b, room, "about %u MB needed on %s: is it full?", need_mb(), d.name);
 }
 
-/* one directory: its sounds, then its stamp */
+/* one directory: each step's file, then its stamp */
 static int make_one(void) {
   char p[160];
   cv_fail[0] = 0;
@@ -176,8 +193,12 @@ static int make_one(void) {
   /* the old stamp first away: what follows is half made until the new one */
   mx_snprintf(p, sizeof p, "%s/stamp", outdir);
   cv_remove(p);
-  mx_snprintf(p, sizeof p, "%s/ps2snd.bin", outdir);
-  int r = cv_snd(p, gamedir);
+  int r = 0;
+  for (int i = 0; i < NSTEPS && !r; i++) {
+    step = i, p_done = p_total = 0;
+    mx_snprintf(p, sizeof p, "%s/%s", outdir, steps[i].file);
+    r = steps[i].make(p, gamedir);
+  }
   if (!r) {
     mx_snprintf(p, sizeof p, "%s/stamp", outdir);
     cv_file *f = cv_open(p, 1);
@@ -205,10 +226,11 @@ static void work(void *arg) {
     char note[96];
     dev_note(note, sizeof note);
     if (cv_fail[0])
-      mx_snprintf(fail_msg, sizeof fail_msg, "Sounds: %s%s%s%s", cv_fail, note[0] ? " (" : "", note, note[0] ? ")" : "");
+      mx_snprintf(fail_msg, sizeof fail_msg, "%s: %s%s%s%s", step >= 0 ? steps[step].name : "It", cv_fail,
+                  note[0] ? " (" : "", note, note[0] ? ")" : "");
     else
-      mx_snprintf(fail_msg, sizeof fail_msg, "The sounds could not be made%s%s%s", note[0] ? " (" : "", note,
-                  note[0] ? ")" : "");
+      mx_snprintf(fail_msg, sizeof fail_msg, "%s could not be made%s%s%s", step >= 0 ? steps[step].name : "It",
+                  note[0] ? " (" : "", note, note[0] ? ")" : "");
   }
   failed = r != 0;
   finished = 1;
@@ -246,8 +268,13 @@ static void cover_load(void) {
 
 /* ---- the screen (the store's install screen) ---- */
 static float overall(void) {
-  float in = p_total ? (float)p_done / p_total : 0;
-  in = in > 1 ? 1 : in;
+  float in = 0;
+  for (int i = 0; i < NSTEPS && i < step; i++)
+    in += steps[i].share;
+  if (step >= 0 && step < NSTEPS) {
+    float k = p_total ? (float)p_done / p_total : 0;
+    in += steps[step].share * (k > 1 ? 1 : k);
+  }
   /* the directories to make, by their paks' bytes */
   u32 all = 0, before = 0;
   for (int i = 0; i < nunits; i++)
@@ -311,18 +338,23 @@ static void draw(void) {
   float bh = 3.0f / px_y > 2 ? 3.0f / px_y : 2;
   d_bar(bx0, 500, bx1, 500 + bh, k, C_LAMP, 1);
   d_glow(bx0 + (bx1 - bx0) * k, 500 + bh * 0.5f, 240, 60, argb(C_LAMP, 0.14f));
-  /* the step */
-  int is_done = finished && !failed, now = working && !finished;
-  u32 c = now ? C_LAMP : is_done ? C_WHITE : C_FAINT;
-  if (now)
-    d_glow(bx0 + 6, 532, 12, 12, argb(C_LAMP, 0.6f));
-  d_text(FONT_BODY, bx0 + (now || is_done ? 20 : 0), 538, "Sounds", argb(c, 1));
-  if (is_done)
-    d_ring(bx0 + 6, 532, 5, argb(C_WHITE, 0.9f));
-  char m[64] = "";
-  if (now && p_total)
-    mx_snprintf(m, sizeof m, "%u of %u", p_done, p_total);
-  d_text_fit(FONT_SMALL, FONT_LABEL, bx0, 564, bx1 - bx0, m, argb(C_FAINT, 1));
+  /* the steps */
+  float cw = (bx1 - bx0) / NSTEPS;
+  for (int i = 0; i < NSTEPS; i++) {
+    float sx = bx0 + cw * i;
+    int ph = finished && !failed ? NSTEPS : working ? step : -1;
+    int is_done = ph > i, now = ph == i && !finished;
+    u32 c = now ? C_LAMP : is_done ? C_WHITE : C_FAINT;
+    if (now)
+      d_glow(sx + 6, 532, 12, 12, argb(C_LAMP, 0.6f));
+    d_text(FONT_BODY, sx + (now || is_done ? 20 : 0), 538, steps[i].name, argb(c, 1));
+    if (is_done)
+      d_ring(sx + 6, 532, 5, argb(C_WHITE, 0.9f));
+    char m[64] = "";
+    if (now && p_total)
+      mx_snprintf(m, sizeof m, "%u of %u", p_done, p_total);
+    d_text_fit(FONT_SMALL, FONT_LABEL, sx, 564, cw - 16, m, argb(C_FAINT, 1));
+  }
   static const char *const h_run[] = {SYM_SQUARE, "Stop", 0};
   static const char *const h_end[] = {SYM_CROSS, "Back", 0};
   if (!finished)
