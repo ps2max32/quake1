@@ -169,10 +169,14 @@ static void ps2_timedemo_end(int frames, const char *hist) {
 		frames = 1;
 	u32 r = s.refills - td_vm.refills, ri = s.refills_i - td_vm.refills_i;
 	mx_printf("ps2: timedemo %d frames, %u us a frame; TLB refills %u a frame (%u of code), "
-	          "about %u%% of the time; swap ins %u, outs %u, file ins %u\n",
+	          "about %u%% of the time; swap ins %u, outs %u, file ins %u, zero fills %u, drops %u\n",
 	          frames, ms * 1000 / (u32)frames, r / (u32)frames, ri / (u32)frames,
 	          ms ? (u32)((unsigned long long)r * MX_VM_REFILL_CYCLES / 2949 / ms) : 0,
-	          s.swap_ins - td_vm.swap_ins, s.swap_outs - td_vm.swap_outs, s.file_ins - td_vm.file_ins);
+	          s.swap_ins - td_vm.swap_ins, s.swap_outs - td_vm.swap_outs, s.file_ins - td_vm.file_ins,
+	          s.zero_fills - td_vm.zero_fills, s.drops - td_vm.drops);
+	/* the pool's frames: free, pinned memory (libgl's, the heaps) */
+	mx_printf("ps2: memory: %u frames, %u free, %u as pinned memory; %u VM pages pinned\n",
+	          s.frames, s.free_frames, s.pinned_frames, s.pinned);
 	/* beam racing's passes (mxgl_beam_tune): late (left out), overtaken by
 	   the beam (shown half drawn), records shown (at a strip's pass); the
 	   EE's waits for a record (the back buffer) and for ring space */
