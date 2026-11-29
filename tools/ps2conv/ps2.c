@@ -79,16 +79,17 @@ static void unit_use(int i) {
   mx_snprintf(outdir, sizeof outdir, "ps2/%s", game);
 }
 
-/* the steps: what each makes, and its share of the time (measured on the PS2) */
+/* the steps, in Quake III's order (the textures first): what each makes,
+   and its share of the time (measured on the PS2) */
 static const struct step {
   const char *name, *file;
   int (*make)(const char *out, const char *gamedir);
   float share;
 } steps[] = {
-    {"Sounds", "ps2snd.bin", cv_snd, 0.3f},
 #ifdef CV_TEX
     {"Textures", "ps2tex.bin", cv_tex, 0.7f},
 #endif
+    {"Sounds", "ps2snd.bin", cv_snd, 0.3f},
 };
 #define NSTEPS ((int)(sizeof steps / sizeof steps[0]))
 
@@ -126,7 +127,7 @@ static int stamp_same(void) {
 }
 
 /* ---- the work, on a thread of its own ---- */
-static volatile int finished, failed, working, step = -1;
+static volatile int finished, failed, step = -1;
 static volatile u32 p_done, p_total;
 static char fail_msg[200];
 /* tests: shot=<frames>, the screen to host:convert.tga after that many
@@ -212,7 +213,6 @@ static int make_one(void) {
 static void work(void *arg) {
   (void)arg;
   int r = 0;
-  working = 1;
   for (int i = 0; i < nunits && !r; i++) {
     if (!units[i].todo)
       continue;
@@ -342,7 +342,7 @@ static void draw(void) {
   float cw = (bx1 - bx0) / NSTEPS;
   for (int i = 0; i < NSTEPS; i++) {
     float sx = bx0 + cw * i;
-    int ph = finished && !failed ? NSTEPS : working ? step : -1;
+    int ph = finished && !failed ? NSTEPS : step;
     int is_done = ph > i, now = ph == i && !finished;
     u32 c = now ? C_LAMP : is_done ? C_WHITE : C_FAINT;
     if (now)
