@@ -549,6 +549,10 @@ void S_StopAllSounds(qboolean clear)
 
 	if (clear)
 		S_ClearBuffer ();
+#ifdef __PS2__
+	if (ps2_sndhw)
+		S_PS2_StopAll ();
+#endif
 }
 
 void S_StopAllSoundsC (void)
@@ -728,6 +732,11 @@ void S_Update(vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 	if (!sound_started || (snd_blocked > 0))
 		return;
 
+#ifdef __PS2__
+	// the SPU2's voices: the channels' clock is real time (no mixer)
+	if (ps2_sndhw)
+		paintedtime = soundtime = S_PS2_Time ();
+#endif
 	VectorCopy(origin, listener_origin);
 	VectorCopy(forward, listener_forward);
 	VectorCopy(right, listener_right);
@@ -803,6 +812,14 @@ void S_Update(vec3_t origin, vec3_t forward, vec3_t right, vec3_t up)
 		Con_Printf ("----(%i)----\n", total);
 	}
 
+#ifdef __PS2__
+	// the channels to the SPU2's voices, in place of the mixer
+	if (ps2_sndhw)
+	{
+		S_PS2_Update ();
+		return;
+	}
+#endif
 // mix some sound
 	S_Update_();
 }
@@ -850,6 +867,10 @@ void S_ExtraUpdate (void)
 
 	if (snd_noextraupdate.value)
 		return;		// don't pollute timings
+#ifdef __PS2__
+	if (ps2_sndhw)
+		return;		// no mixer
+#endif
 	S_Update_();
 }
 

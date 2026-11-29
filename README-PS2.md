@@ -1,14 +1,21 @@
 # Quake on maxsdk (PS2)
 
 id's GLQuake (`WinQuake/`, GPL) built for the PS2 with `libs/maxsdk` (clang, R5900) by
-`Makefile`. The port is in `ps2/`; the engine is id's, with one line changed
-(`mathlib.c`: no `double sqrt` declaration).
+`Makefile`. The port is in `ps2/`; the engine is id's, its changes under `#ifdef __PS2__`
+(among them `mathlib.c`: no `double sqrt` declaration; `snd_dma.c`, `snd_mem.c`,
+`sound.h`: the SPU2's sound, below).
 
 ```
 make [FRAMES=n] [ARGS="+map e1m1"]     $(OUT)/quake1.elf (build/apps/quake1)
 make run                               copies the retail ID1/PAK0, PAK1 (Q1DATA) to
                                        build/pcsx2-test/id1 and runs it in PCSX2
 make -C pc [FRAMES=n] [ARGS=...] run   the same engine on the PC's OpenGL (below)
+make pak                               build/pcsx2-test/id1/ps2snd.bin: the sounds as SPU
+                                       ADPCM (tools/ps2conv, C, on the PC)
+make convert                           CONVERT.ELF: the same converter on the PS2 (the
+                                       game.ini's setup=: the user's data made there
+                                       before the first start, with a progress screen
+                                       and Stop; ps2/<game>/ beside the game)
 ```
 
 `FRAMES=n` ends the program after n drawn frames with a picture (`host:quake1.tga`) and
@@ -35,7 +42,7 @@ same view; what differs is libgl's.
 | Files | stdio on the IOP file server (`host:`), `ps2/ps2_file.c`; `-basedir host:` |
 | Input | pad 0: d-pad arrows, left stick moves, right stick turns, R1 attack (CTRL), X enter/jump, START menu, L3 + R3 (both sticks pressed) the counters on/off, SELECT scores; O, square, triangle, R2, L1, L2 are AUX1..6 (bind them) |
 | Memory | maxsdk's virtual memory: `malloc` in up to 128 MiB, paged to the system's swap file; the hunk 16 MiB (`-mem <MiB>`); built into VM (an MXOS program, started by the kernel), only maxsdk, libc and libgl in physical memory; libgl's pinned memory (what the GS reads by DMA) taken from the frames as needed, the textures' larger levels pageable; stack 1 MiB. In PCSX2 only on the EE interpreter (`PCSX2_EE=interp`: the recompiler raises no TLB misses) |
-| Sound | id's mixer (`snd_dma.c`, `snd_mix.c`) at 22050 Hz 16-bit stereo into a ring, sent to maxsdk's PCM stream (`mx/snd.h`, mxsnd on the IOP) by `ps2/snd_ps2.c` as far as the mixer has painted |
+| Sound | the SPU2's voices (`ps2/snd_ps2.c`, as Quake 2's and Quake III's): `snd_dma.c` keeps its channels and they go to maxsdk's sound channels (`mx/snd.h`, mxsnd on the IOP) once a frame, in place of the mixer: a dynamic channel started since the last frame is played, the ambient and static sounds, which loop, as a loop a sound with the volumes of all its channels. A sound is SPU ADPCM at its own rate (16 bytes for 28 samples): `ps2snd.bin`'s, which the game maps (its pages read from the file when first touched and given up without a write), copied into SPU RAM (1.8 MiB) when it first plays (the short ones while the level loads, the others by a thread beside the game), those used longest ago leaving it when it is full; its `sfxcache_t` is the sound's own (`sound.h`), not in the cache (`zone.c`'s `Cache_Move` found the owner of so small a block 0). `make pak` or CONVERT.ELF makes `ps2snd.bin` (`tools/ps2conv`: every .wav of the paks); the game takes `ps2/<game>/ps2snd.bin` next to it, else `<basedir>/<game>/ps2snd.bin`. Without it id's mixer (`snd_dma.c`, `snd_mix.c`) at 22050 Hz 16-bit stereo into a ring, sent to mxsnd's PCM stream; `-ps2spu`: the SPU2's voices all the same (each sound encoded as the level loads), `-ps2mixer`: the mixer. `timedemo demo1` in 1080i: 79.5 fps with the SPU2's voices, 78.0 with the mixer |
 | Math | float literals (`-cl-single-precision-constant`) and float math.h (`ps2/ps2_math.h`): the FPU has no doubles |
 
 Not done: CD audio (id's null driver), network play (loopback only).

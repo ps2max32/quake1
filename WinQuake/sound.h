@@ -32,12 +32,6 @@ typedef struct
 	int right;
 } portable_samplepair_t;
 
-typedef struct sfx_s
-{
-	char 	name[MAX_QPATH];
-	cache_user_t	cache;
-} sfx_t;
-
 // !!! if this is changed, it much be changed in asm_i386.h too !!!
 typedef struct
 {
@@ -48,6 +42,27 @@ typedef struct
 	int 	stereo;
 	byte	data[1];		// variable sized
 } sfxcache_t;
+
+typedef struct sfx_s
+{
+	char 	name[MAX_QPATH];
+	cache_user_t	cache;
+#ifdef __PS2__
+	// with the SPU2's voices its sfxcache_t (no samples) is here, not in the
+	// cache: S_LoadSound gives it, the cache is not used
+	sfxcache_t	ps2Cache;
+	// the SPU2's voices play it (ps2/snd_ps2.c, s_ps2hw): its ADPCM here
+	// (ps2snd.bin's, mapped, or encoded into pageable memory) and, once
+	// played, in SPU RAM (once and looping)
+	byte		*ps2Adpcm;
+	int			ps2Bytes, ps2Rate;
+	int			ps2Samples, ps2LoopStart;	// the sound's own samples, its loop's first (-1: none)
+	int			ps2LoopBlock;		// the loop's first ADPCM block
+	int			ps2LastUsed;		// ms: SPU RAM's sound used longest ago leaves first
+	int			ps2Mapped;			// its ADPCM is ps2snd.bin's (mapped, read only)
+	unsigned	ps2Sample[2][4];	// struct mx_snd_sample: once, looping
+#endif
+} sfx_t;
 
 typedef struct
 {
@@ -170,6 +185,16 @@ wavinfo_t GetWavinfo (char *name, byte *wav, int wavlength);
 
 void SND_InitScaletable (void);
 void SNDDMA_Submit(void);
+
+#ifdef __PS2__
+// the sounds on the SPU2's voices instead of the mixer (s_ps2hw, ps2/snd_ps2.c)
+extern int ps2_sndhw;
+sfxcache_t *S_PS2_LoadSound (sfx_t *sfx, wavinfo_t *info, byte *data);
+sfxcache_t *S_PS2_LoadPacked (sfx_t *sfx, const char *path);
+int S_PS2_Time (void);
+void S_PS2_Update (void);
+void S_PS2_StopAll (void);
+#endif
 
 void S_AmbientOff (void);
 void S_AmbientOn (void);
