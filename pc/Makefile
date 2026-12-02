@@ -10,7 +10,7 @@
 
 HERE    := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 PS2MAX  ?= $(abspath $(HERE)/../../..)
-OUT     ?= $(PS2MAX)/build/apps/quake1-pc
+OUT     ?= $(PS2MAX)/build/games/quake1-pc
 W       := $(HERE)/../WinQuake
 
 CC      ?= cc

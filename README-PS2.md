@@ -6,7 +6,7 @@ id's GLQuake (`WinQuake/`, GPL) built for the PS2 with `libs/maxsdk` (clang, R59
 `sound.h`: the SPU2's sound, below).
 
 ```
-make [FRAMES=n] [ARGS="+map e1m1"]     $(OUT)/quake1.elf (build/apps/quake1)
+make [FRAMES=n] [ARGS="+map e1m1"]     $(OUT)/quake1.elf (build/games/quake1)
 make run                               copies the retail ID1/PAK0, PAK1 (Q1DATA) to
                                        build/pcsx2-test/id1 and runs it in PCSX2
 make -C pc [FRAMES=n] [ARGS=...] run   the same engine on the PC's OpenGL (below)
