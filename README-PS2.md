@@ -15,8 +15,9 @@ make pak                               build/pcsx2-test/id1/ps2snd.bin: the soun
                                        textures (tools/ps2conv, C, on the PC)
 make convert                           CONVERT.ELF: the same converter on the PS2 (the
                                        game.ini's setup=: the user's data made there
-                                       before the first start, with a progress screen
-                                       and Stop; ps2/<game>/ beside the game)
+                                       after its download or when Play finds it not made,
+                                       without a screen: the shell shows the progress;
+                                       ps2/<game>/ beside the game)
 ```
 
 `FRAMES=n` ends the program after n drawn frames with a picture (`host:quake1.tga`) and
