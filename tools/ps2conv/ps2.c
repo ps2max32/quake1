@@ -38,6 +38,7 @@
 #include <mx/msg.h>
 #include <mx/mx.h>
 #include <mx/sif.h>
+#include <mx/thread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -261,6 +262,9 @@ static int has_paks(const char *dir) {
 }
 
 int main(int argc, char **argv) {
+  /* background work (kernel version 66): the shell beside it keeps the
+     CPU for its picture (a check at Play, the queue's converting) */
+  mx_thread_set_prio(mx_thread_self(), MX_PRIO_BACKGROUND);
   int npos = 0, check = 0;
   for (int i = 1; i < argc; i++) {
     if (!strncmp(argv[i], "bg=", 3))
